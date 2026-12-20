@@ -131,12 +131,6 @@ int extract_range_ft(GFXglyph *table, glyph_name *names, FT_Face face,
 		bitmap = &(face->glyph->bitmap);
 		rec = (FT_BitmapGlyphRec *)glyph;
 
-		if (*bitmapOffset > 0xFFFF)
-			fprintf(stderr,
-			        "Warning: bitmapOffset %d exceeds uint16_t max (65535) for "
-			        "codepoint 0x%lx — GFXglyph.bitmapOffset will wrap; "
-			        "split this font into smaller ranges.\n",
-			        *bitmapOffset, codepoint);
 		table[table_idx].bitmapOffset = *bitmapOffset;
 		table[table_idx].xAdvance = face->glyph->advance.x >> 6;
 		table[table_idx].xOffset = rec->left;
@@ -249,12 +243,6 @@ static int shape_render_group(GFXglyph *table, glyph_name *names,
 
 		FT_Bitmap        *bitmap = &face->glyph->bitmap;
 		FT_BitmapGlyphRec *rec   = (FT_BitmapGlyphRec *)ft_glyph;
-
-		if (*bitmapOffset > 0xFFFF)
-			fprintf(stderr,
-			        "Warning: bitmapOffset %d exceeds uint16_t max (65535) for "
-			        "group[%d] seq[%u] gid %u — split into smaller ranges.\n",
-			        *bitmapOffset, group_idx, i, gid);
 
 		table[*written].bitmapOffset = *bitmapOffset;
 		table[*written].xAdvance     = face->glyph->advance.x >> 6;
@@ -448,10 +436,6 @@ static void composite_render_group(GFXglyph *table, glyph_name *names,
 	}
 	int CW = have ? (maxR - minL) : 0;
 	int CH = have ? (maxB - minT) : 0;
-
-	if (*bitmapOffset > 0xFFFF)
-		fprintf(stderr, "Warning: bitmapOffset %d exceeds uint16_t max for "
-		        "group[%d] — split into smaller sequences.\n", *bitmapOffset, group_idx);
 
 	table[*written].bitmapOffset = *bitmapOffset;
 	table[*written].width    = CW;

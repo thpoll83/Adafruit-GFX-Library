@@ -51,6 +51,8 @@ POSSIBILITY OF SUCH DAMAGE.
 #endif
 #ifndef pgm_read_dword
 #define pgm_read_dword(addr) (*(const unsigned long *)(addr))
+// No PROGMEM on this target: data in flash is read as ordinary memory.
+#define GFX_NO_PGM_READ_DWORD
 #endif
 
 // Pointers are a peculiar case...typically 16-bit on AVR boards,
@@ -1182,7 +1184,14 @@ void Adafruit_GFX::drawChar(int16_t x, int16_t y, unsigned char c,
     GFXglyph *glyph = pgm_read_glyph_ptr(gfxFont, c);
     uint8_t *bitmap = pgm_read_bitmap_ptr(gfxFont);
 
-    uint16_t bo = pgm_read_word(&glyph->bitmapOffset);
+    // 32-bit since the PolyKybd font pack ABI 4 (gfxfont.h). Without a real
+    // pgm_read_dword the fallback reads an unsigned long (8 bytes, 8-aligned on
+    // LP64), which the 4-aligned field is not: read the field directly.
+#ifdef GFX_NO_PGM_READ_DWORD
+    uint32_t bo = glyph->bitmapOffset;
+#else
+    uint32_t bo = pgm_read_dword(&glyph->bitmapOffset);
+#endif
     uint8_t w = pgm_read_byte(&glyph->width), h = pgm_read_byte(&glyph->height);
     int8_t xo = pgm_read_byte(&glyph->xOffset),
            yo = pgm_read_byte(&glyph->yOffset);
