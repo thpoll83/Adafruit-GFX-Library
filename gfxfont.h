@@ -9,8 +9,7 @@
 
 /// Font data stored PER GLYPH
 typedef struct {
-  uint32_t bitmapOffset; ///< Pointer into GFXfont->bitmap (32-bit in the PolyKybd
-                         ///< fork: font pack ABI 4, one font may hold > 64 KB)
+  uint32_t bitmapOffset; ///< Pointer into GFXfont->bitmap (32-bit, pack ABI 4)
   uint8_t width;         ///< Bitmap dimensions in pixels
   uint8_t height;        ///< Bitmap dimensions in pixels
   uint8_t xAdvance;      ///< Distance to advance cursor (x axis)
