@@ -297,8 +297,8 @@ int main(int argc, char *argv[]) {
 		printf("const GFXglyph %sGlyphs[] PROGMEM = {\n", fontName);
 		printf("// bmpOff,   w,   h,xAdv, xOff, yOff      sequence\n");
 		for (i = 0; i < seq_count; i++) {
-			printf("  { %5d, %3d, %3d, %3d, %4d, %4d }",
-			       table[i].bitmapOffset, table[i].width, table[i].height,
+			printf("  { %5u, %3d, %3d, %3d, %4d, %4d }",
+			       (unsigned)table[i].bitmapOffset, table[i].width, table[i].height,
 			       table[i].xAdvance,
 			       table[i].width ? table[i].xOffset + s.xshift : table[i].xOffset,
 			       table[i].yOffset);
@@ -359,7 +359,7 @@ int main(int argc, char *argv[]) {
 			printf("// bmpOff,   w,   h,xAdv, xOff, yOff      range %d (0x%lx - 0x%lx)\n",
 			       r, ranges[r].first, ranges[r].last);
 			for (codepoint = ranges[r].first; codepoint <= ranges[r].last; ++codepoint) {
-				printf("  { %5d, %3d, %3d, %3d, %4d, %4d }", table[j].bitmapOffset,
+				printf("  { %5u, %3d, %3d, %3d, %4d, %4d }", (unsigned)table[j].bitmapOffset,
 				       table[j].width, table[j].height, table[j].xAdvance,
 				       table[j].width ? table[j].xOffset + s.xshift : table[j].xOffset,
 				       table[j].yOffset);

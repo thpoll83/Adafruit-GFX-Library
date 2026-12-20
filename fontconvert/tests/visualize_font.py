@@ -108,8 +108,9 @@ def parse_h_file(path: str) -> dict:
     last_cp   = int(m.group(2), 16) if m else len(glyphs) - 1
     y_advance = int(m.group(3))     if m else 0
 
-    # GFXglyph.bitmapOffset is uint16_t (max 65535).  Very large fonts (e.g. all
-    # country flags in one header) cause it to wrap at 65536.  Detect wrapping by
+    # GFXglyph.bitmapOffset was uint16_t (max 65535) before the PolyKybd font pack
+    # ABI 4, and headers made then wrap at 65536 in very large fonts (e.g. all
+    # country flags in one header).  Detect wrapping by
     # checking for any non-monotonic transition between consecutive non-zero glyphs,
     # and only then recompute using flat packing (the fontconvert output format).
     # All other fonts keep their stored offsets as the ground truth — older Adafruit
