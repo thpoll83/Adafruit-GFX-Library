@@ -44,6 +44,7 @@ from visualize_font import (
     parse_h_file,
     parse_h_fonts,
     run_assertions,
+    glyph_size,
     glyph_to_rows,
     make_sheet_png,
     save_glyph_png,
@@ -139,7 +140,7 @@ class TestFixtureParse:
             1 for g in printable
             if any(font['bitmap'][
                 g['bitmapOffset']:
-                g['bitmapOffset'] + (g['width'] * g['height'] + 7) // 8
+                g['bitmapOffset'] + glyph_size(g)
             ])
         )
         assert nonblank >= len(printable) * 0.8, \
@@ -168,7 +169,7 @@ class TestMonoRendering:
     def test_bitmap_offsets_in_bounds(self):
         font = self._font()
         for i, g in enumerate(font['glyphs']):
-            end = g['bitmapOffset'] + (g['width'] * g['height'] + 7) // 8
+            end = g['bitmapOffset'] + glyph_size(g)
             assert end <= len(font['bitmap']), \
                 f"Glyph {i} overflows bitmap"
 
@@ -176,7 +177,7 @@ class TestMonoRendering:
         font = self._font()
         for i, g in enumerate(font['glyphs']):
             start = g['bitmapOffset']
-            end   = start + (g['width'] * g['height'] + 7) // 8
+            end   = start + glyph_size(g)
             assert any(font['bitmap'][start:end]), \
                 f"Glyph {i} (U+{0x41+i:04X}) bitmap is all zeros"
 
@@ -221,7 +222,7 @@ class TestGrayscaleRendering:
         font = self._font()
         for i, g in enumerate(font['glyphs']):
             start = g['bitmapOffset']
-            end   = start + (g['width'] * g['height'] + 7) // 8
+            end   = start + glyph_size(g)
             assert any(font['bitmap'][start:end]), \
                 f"Glyph {i} (U+{0x41+i:04X}) grayscale bitmap is all zeros"
 
@@ -244,7 +245,7 @@ class TestSequenceMode:
         font = self._font_abc()
         for i, g in enumerate(font['glyphs']):
             start = g['bitmapOffset']
-            end   = start + (g['width'] * g['height'] + 7) // 8
+            end   = start + glyph_size(g)
             assert any(font['bitmap'][start:end]), \
                 f"Sequence glyph {i} bitmap is all zeros"
 
@@ -309,7 +310,7 @@ class TestCommaSequence:
         font = self._run('41, 42, 43, 44, 45')  # A B C D E
         for i, g in enumerate(font['glyphs']):
             start = g['bitmapOffset']
-            end   = start + (g['width'] * g['height'] + 7) // 8
+            end   = start + glyph_size(g)
             assert any(font['bitmap'][start:end]), \
                 f"Glyph {i} from comma sequence has empty bitmap"
 
@@ -322,7 +323,7 @@ class TestCommaSequence:
         """Bitmap offsets must stay within the flat bitmap array."""
         font = self._run('41 42, 43 44, 45')  # groups: AB, CD, E
         for i, g in enumerate(font['glyphs']):
-            end = g['bitmapOffset'] + (g['width'] * g['height'] + 7) // 8
+            end = g['bitmapOffset'] + glyph_size(g)
             assert end <= len(font['bitmap']), \
                 f"Glyph {i} offset+size overflows bitmap"
 
@@ -413,7 +414,7 @@ class TestColorEmoji:
             if g['width'] > 0 and g['height'] > 0 and
                any(font['bitmap'][
                    g['bitmapOffset']:
-                   g['bitmapOffset'] + (g['width'] * g['height'] + 7) // 8
+                   g['bitmapOffset'] + glyph_size(g)
                ])
         )
         assert nonblank >= len(font['glyphs']) * 0.8, \
@@ -439,7 +440,7 @@ class TestColorEmoji:
         assert g['width'] > 0 and g['height'] > 0, \
             "Flag glyph has zero dimensions — HarfBuzz shaping may have failed"
         start = g['bitmapOffset']
-        end   = start + (g['width'] * g['height'] + 7) // 8
+        end   = start + glyph_size(g)
         assert any(font['bitmap'][start:end]), \
             "Flag glyph bitmap is all zeros — BGRA+HarfBuzz path broken"
 
@@ -519,7 +520,7 @@ class TestColorEmojiFlags:
                 blank.append(_FLAG_CODES[i])
                 continue
             start = g['bitmapOffset']
-            end   = start + (g['width'] * g['height'] + 7) // 8
+            end   = start + glyph_size(g)
             if not any(font['bitmap'][start:end]):
                 blank.append(_FLAG_CODES[i])
         assert not blank, f"Flags with empty bitmaps: {blank}"
@@ -711,11 +712,11 @@ class TestOutline:
         assert g_plain['height'] == g_zero['height']
         plain_bits = font_plain['bitmap'][
             g_plain['bitmapOffset']:
-            g_plain['bitmapOffset'] + (g_plain['width'] * g_plain['height'] + 7) // 8
+            g_plain['bitmapOffset'] + glyph_size(g_plain)
         ]
         zero_bits = font_zero['bitmap'][
             g_zero['bitmapOffset']:
-            g_zero['bitmapOffset'] + (g_zero['width'] * g_zero['height'] + 7) // 8
+            g_zero['bitmapOffset'] + glyph_size(g_zero)
         ]
         assert list(plain_bits) == list(zero_bits), \
             "-O 0 produced a different bitmap from no -O flag"
@@ -933,7 +934,7 @@ class TestLangLayerFlags:
             if g['width'] <= 0 or g['height'] <= 0 or not any(
                 font['bitmap'][
                     g['bitmapOffset']:
-                    g['bitmapOffset'] + (g['width'] * g['height'] + 7) // 8
+                    g['bitmapOffset'] + glyph_size(g)
                 ]
             )
         ]
