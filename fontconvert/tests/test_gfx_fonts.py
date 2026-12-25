@@ -2,52 +2,34 @@
 Automated tests for fontconvert output.
 
 Run with:
-    cd AdafruitGFX/fontconvert/tests
+    cd Adafruit-GFX-Library/fontconvert/tests
     pip install pytest pypng
     pytest -v
 
 Dependencies: pypng only — no PIL/Pillow required.
 
-Each test class covers one scenario.  Tests that require the NotoColorEmoji
-font (not bundled) are skipped automatically when the font file is absent.
+Each test class covers one scenario. The firmware tests need a qmk_firmware
+checkout next to this repo. The emoji and flag tests also need NotoColorEmoji,
+which is not in git. To download it, run dl-fonts.sh in
+qmk_firmware/keyboards/polykybd/fonts/, or take the one URL from noto-fonts.yaml
+there. Tests skip when the checkout or the font is absent.
 
 -------------------------------------------------------------------------------
 Visual inspection examples (visualize_font.py)
 -------------------------------------------------------------------------------
-These commands parse checked-in .h headers and write PNG contact sheets to
-font_test_output/.  All verified passing as of 2026-04-27.
+These commands parse checked-in .h headers and write one PNG contact sheet per
+font to font_test_output/.
 
-  GENERATED=../../../../qmk_firmware/keyboards/handwired/polykybd/base/fonts/generated
+  GENERATED=../../../qmk_firmware/keyboards/polykybd/fonts/generated
 
-  # Latin base (0x20–0x7E, 95 glyphs, 2611 bytes)
-  python3 visualize_font.py $GENERATED/0NotoSans_Regular_Base_14pt.h --out-dir font_test_output/
+  # Latin, Greek and Cyrillic
+  python3 visualize_font.py $GENERATED/latin_fonts.h --no-individual
 
-  # Greek (0x384–0x3C9, 70 glyphs, 2005 bytes)
-  python3 visualize_font.py $GENERATED/NotoSans_Regular_Greek_14pt.h --out-dir font_test_output/
+  # Arabic: WARNs expected, some diacritics have xAdvance=0 by design
+  python3 visualize_font.py $GENERATED/arabic_fonts.h --no-individual
 
-  # Cyrillic (0x401–0x4E9, 233 glyphs, 8325 bytes)
-  python3 visualize_font.py $GENERATED/NotoSans_Regular_Cyrillic_16pt.h --out-dir font_test_output/
-
-  # Hebrew (0x5D0–0x5F4, 37 glyphs, 898 bytes)
-  python3 visualize_font.py $GENERATED/NotoSans_Medium_Hebrew_16pt.h --out-dir font_test_output/
-
-  # Arabic — WARNs expected: diacritics (0x64B–0x65F) have xAdvance=0 by design
-  python3 visualize_font.py $GENERATED/NotoSansAR_Regular_Isolated_16pt.h --out-dir font_test_output/
-
-  # Hiragana (0x3041–0x309F, 95 glyphs) — two combining marks have xAdvance=0 (correct)
-  python3 visualize_font.py $GENERATED/NotoSansJP_Regular_Hiragana_15pt.h --out-dir font_test_output/
-
-  # Emoji: brightness (8 glyphs, offset-mapped to 0xE311)
-  python3 visualize_font.py $GENERATED/5NotoEmoji_Medium_Brightness_16pt.h --out-dir font_test_output/
-
-  # Emoji: face set (0xF600–0xF64F, 80 glyphs, 15890 bytes)
-  python3 visualize_font.py $GENERATED/6NotoEmoji_Medium_Emoji0_20pt.h --out-dir font_test_output/
-
-  # Chess symbols (0x2654–0x265F, 12 glyphs)
-  python3 visualize_font.py $GENERATED/7NotoSansSymbols2_Regular_Chess_20pt.h --out-dir font_test_output/
-
-  # Arrows (0x2B6F–0x2BA0, 50 glyphs — sparse range, most are blanks by design)
-  python3 visualize_font.py $GENERATED/3NotoSansSymbols2_Regular_Arrows_20pt.h --out-dir font_test_output/
+  # Every header in generated/
+  python3 visualize_font.py --scan-dir --no-individual
 """
 
 import itertools
@@ -60,7 +42,9 @@ import pytest
 
 from visualize_font import (
     parse_h_file,
+    parse_h_fonts,
     run_assertions,
+    glyph_size,
     glyph_to_rows,
     make_sheet_png,
     save_glyph_png,
@@ -72,171 +56,23 @@ from visualize_font import (
 
 FONTCONVERT = Path(__file__).parent.parent / "cmake-build-debug" / "fontconvert"
 DEJAVU      = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
-NOTO_COLOR  = Path(__file__).parent.parent.parent.parent / \
-              "qmk_firmware/keyboards/handwired/polykybd/fonts/Noto_CEmoji/NotoColorEmoji-Regular.ttf"
-FIXTURE_BASE = Path(__file__).parent.parent.parent.parent / \
-               "qmk_firmware/keyboards/handwired/polykybd/base/fonts/generated/" \
-               "0NotoSans_Regular_Base_14pt.h"
-FONTS_ROOT   = Path(__file__).parent.parent.parent.parent / \
-               "qmk_firmware/keyboards/handwired/polykybd/base/fonts"
 
-_POLYKYBD_DIR = FONTS_ROOT.parent.parent  # .../polykybd/
+# The firmware checkout, expected next to this repo.
+QMK_FIRMWARE = Path(__file__).parent.parent.parent.parent / "qmk_firmware"
+FONTS_ROOT   = QMK_FIRMWARE / "keyboards/polykybd/fonts"
+NOTO_COLOR   = FONTS_ROOT / "Noto_CEmoji/NotoColorEmoji-Regular.ttf"
+FIXTURE_BASE = FONTS_ROOT / "generated/latin_fonts.h"
+FIXTURE_NAME = "NotoSans_Regular_Base_14pt7b"
 
 
-def _fc(*args):
-    """Expand '-ffonts/...' to absolute font path for _GENERATED_FONT_ARGS."""
+def _all_firmware_fonts():
+    """(header path, font) for every GFXfont in the *.h files under FONTS_ROOT."""
     return [
-        ('-f' + str(_POLYKYBD_DIR / a[2:])) if a.startswith('-ffonts/') else a
-        for a in args
+        (h, font)
+        for h in sorted(FONTS_ROOT.rglob("*.h"))
+        if "Bitmaps[]" in h.read_text(encoding="utf-8", errors="replace")
+        for font in parse_h_fonts(str(h))
     ]
-
-
-_GENERATED_FONT_ARGS = {
-    '0NotoSans_Regular_Base_14pt.h':
-        _fc('-ffonts/noto-sans/NotoSans-Regular.ttf', '-s14',
-            '-v', '_Base_', '0x20', '0x7e'),
-    '1NotoSans_Regular_SupAndExtA_14pt.h':
-        _fc('-ffonts/noto-sans/NotoSans-Regular.ttf', '-s14', '-r44',
-            '-v', '_SupAndExtA_', '0xa1', '0x17e'),
-    'NotoSans_Regular_LetterMod_14pt.h':
-        _fc('-ffonts/noto-sans/NotoSans-Regular.ttf', '-s14',
-            '-v', '_LetterMod_', '0x2c6', '0x2dd'),
-    'NotoSans_Regular_Greek_14pt.h':
-        _fc('-ffonts/noto-sans/NotoSans-Regular.ttf', '-s14',
-            '-v', '_Greek_', '0x384', '0x385', '0x391', '0x3a1', '0x3a3', '0x3c9'),
-    'NotoSans_Regular_Cyrillic_16pt.h':
-        _fc('-ffonts/noto-sans/NotoSans-Regular.ttf', '-s16',
-            '-v', '_Cyrillic_', '0x401', '0x46b', '0x490', '0x4bb', '0x4d8', '0x4e9'),
-    'NotoSans_Medium_HebrewDots_22pt.h':
-        _fc('-ffonts/Noto_Sans_Hebrew/static/NotoSansHebrew-Medium.ttf', '-s22',
-            '-v', '_HebrewDots_', '0x5b0', '0x5c7'),
-    'NotoSans_Medium_Hebrew_16pt.h':
-        _fc('-ffonts/Noto_Sans_Hebrew/static/NotoSansHebrew-Medium.ttf', '-s16',
-            '-v', '_Hebrew_', '0x5d0', '0x5ea', '0x5f0', '0x5f4'),
-    'NotoSans_Regular_SZ_14pt.h':
-        _fc('-ffonts/noto-sans/NotoSans-Regular.ttf', '-s14', '-r44',
-            '-v', '_SZ_', '0x1E9E', '0x1E9E'),
-    '7NotoSansJP_Regular_KangXi_15pt.h':
-        _fc('-ffonts/noto-sans-jp/NotoSansJP-Regular.ttf', '-s15',
-            '-v', '_KangXi_',
-            '0x2f00', '0x2f00', '0x2f08', '0x2f08', '0x2f17', '0x2f18',
-            '0x2f1d', '0x2f25', '0x2f2b', '0x2f2d', '0x2f38', '0x2f3f',
-            '0x2f47', '0x2f4a', '0x2f54', '0x2f55', '0x2f65', '0x2f65',
-            '0x2f75', '0x2f75', '0x2fa6', '0x2fa6'),
-    '7NotoSansJP_Regular_Cjk4e2d_15pt.h':
-        _fc('-ffonts/noto-sans-jp/NotoSansJP-Regular.ttf', '-s15',
-            '-v', '_Cjk4e2d_', '0x4e2d', '0x4e2d'),
-    '7NotoSansJP_Regular_Cjk5eff_15pt.h':
-        _fc('-ffonts/noto-sans-jp/NotoSansJP-Regular.ttf', '-s15',
-            '-v', '_Cjk5eff_', '0x5eff', '0x5eff'),
-    '7NotoSansJP_Regular_Cjk96e3_15pt.h':
-        _fc('-ffonts/noto-sans-jp/NotoSansJP-Regular.ttf', '-s15',
-            '-v', '_Cjk96e3_', '0x96e3', '0x96e3'),
-    'NotoSansJP_Regular_Hiragana_15pt.h':
-        _fc('-ffonts/noto-sans-jp/NotoSansJP-Regular.ttf', '-s15',
-            '-v', '_Hiragana_', '0x3041', '0x3096', '0x3099', '0x309f'),
-    'NotoSansJP_Regular_Punct_15pt.h':
-        _fc('-ffonts/noto-sans-jp/NotoSansJP-Regular.ttf', '-s15',
-            '-v', '_Punct_', '0x3001', '0x3002', '0x3008', '0x3011'),
-    'NotoSansJP_Regular_Punct2_15pt.h':
-        _fc('-ffonts/noto-sans-jp/NotoSansJP-Regular.ttf', '-s15',
-            '-v', '_Punct2_', '0x30fb', '0x30fc'),
-    'NotoSerifKR_Regular_Vowels_21pt.h':
-        _fc('-ffonts/noto-serif-kr/NotoSerifKR-Medium.otf', '-s21', '-r51',
-            '-v', '_Vowels_', '0x1161', '0x1169', '0x116d', '0x116e', '0x1172', '0x1175'),
-    'NotoSerifKR_Regular_Consonants_21pt.h':
-        _fc('-ffonts/noto-serif-kr/NotoSerifKR-Medium.otf', '-s21',
-            '-v', '_Consonants_', '0x1100', '0x1112'),
-    'NotoSansAR_Regular_Isolated_16pt.h':
-        _fc('-ffonts/noto-sans-arabic/static/NotoSansArabic/NotoSansArabic-Regular.ttf', '-s16', '-r40',
-            '-v', '_Isolated_', '0x60c', '0x60c', '0x61b', '0x61b', '0x61f', '0x669'),
-    'NotoSansAR_Regular_FormsB_16pt.h':
-        _fc('-ffonts/noto-sans-arabic/static/NotoSansArabic/NotoSansArabic-Regular.ttf', '-s16', '-r40',
-            '-v', '_FormsB_', '0xfef5', '0xfef5', '0xfefb', '0xfefb'),
-    '2NotoSans_Regular_CurrencySigns_14pt.h':
-        _fc('-ffonts/noto-sans/NotoSans-Regular.ttf', '-s14',
-            '-v', '_CurrencySigns_', '0x20aa', '0x20ac', '0x20b4', '0x20b4', '0x2116', '0x2116'),
-    '3NotoEmoji_Medium_World_20pt.h':
-        _fc('-ffonts/Noto_Emoji/static/NotoEmoji-Medium.ttf', '-s20', '-r50',
-            '-v', '_World_', '-n0x11000', '0x1F310', '0x1F310'),
-    '3NotoEmoji_Medium_Meh_20pt.h':
-        _fc('-ffonts/Noto_Emoji/static/NotoEmoji-Medium.ttf', '-s20', '-r50',
-            '-v', '_Meh_', '-n0x11000', '0x1F410', '0x1F410'),
-    '3NotoEmoji_Medium_Settings_20pt.h':
-        _fc('-ffonts/Noto_Emoji/static/NotoEmoji-Medium.ttf', '-s20', '-r50',
-            '-v', '_Settings_', '-n0x11000', '0x1F527', '0x1F527'),
-    '3NotoEmoji_Medium_Hyper_18pt.h':
-        _fc('-ffonts/Noto_Emoji/static/NotoEmoji-Medium.ttf', '-s18', '-r48',
-            '-v', '_Hyper_', '-n0x11000', '0x1F4AB', '0x1F4AB'),
-    '6NotoEmoji_Medium_Light_20pt.h':
-        _fc('-ffonts/Noto_Emoji/static/NotoEmoji-Medium.ttf', '-s20', '-r50',
-            '-v', '_Light_', '-n0x11000', '0x1F4A1', '0x1F4A1'),
-    '5NotoEmoji_Medium_Brightness_16pt.h':
-        _fc('-ffonts/Noto_Emoji/static/NotoEmoji-Medium.ttf', '-s16', '-r45',
-            '-v', '_Brightness_', '-n0x11000', '0x1F311', '0x1F318'),
-    '6NotoEmoji_Medium_AI_20pt.h':
-        _fc('-ffonts/Noto_Emoji/static/NotoEmoji-Medium.ttf', '-s20', '-r50',
-            '-v', '_AI_', '-n0x11000', '0x1F300', '0x1F300'),
-    '4NotoEmoji_Medium_FileOpen_14pt.h':
-        _fc('-ffonts/Noto_Emoji/static/NotoEmoji-Medium.ttf', '-s14', '-r50',
-            '-v', '_FileOpen_', '-n0x11000', '0x1F4C2', '0x1F4C2'),
-    '5NotoEmoji_Medium_LockFind_18pt.h':
-        _fc('-ffonts/Noto_Emoji/static/NotoEmoji-Medium.ttf', '-s18', '-r50',
-            '-v', '_LockFind_', '-n0x11000', '0x1F50E', '0x1F50E', '0x1F512', '0x1F512'),
-    '4NotoEmoji_Medium_Copy_18pt.h':
-        _fc('-ffonts/Noto_Emoji/static/NotoEmoji-Medium.ttf', '-s18', '-r50',
-            '-v', '_ClipCpy_', '-n0x11000', '0x1F4CB', '0x1F4CB'),
-    '5NotoEmoji_Medium_Note_12pt.h':
-        _fc('-ffonts/Noto_Emoji/static/NotoEmoji-Medium.ttf', '-s12', '-r50',
-            '-v', '_Note_', '-n0x11000', '0x1f4dd', '0x1f4dd'),
-    '6NotoEmoji_Medium_Emoji0_20pt.h':
-        _fc('-ffonts/Noto_Emoji/static/NotoEmoji-Medium.ttf', '-s20', '-r50',
-            '-v', '_Emojis0_', '-n0x10000', '0x1f600', '0x1f64f'),
-    '7NotoEmoji_Medium_Emoji1 _20pt.h':
-        _fc('-ffonts/Noto_Emoji/static/NotoEmoji-Medium.ttf', '-s20', '-r50',
-            '-v', '_Emojis1_', '-n0xfd00',
-            '0x1f440', '0x1f453', '0x1f47b', '0x1f496', '0x1f4a1', '0x1f4b1'),
-    '7NotoEmoji_Medium_Emoji2_20pt.h':
-        _fc('-ffonts/Noto_Emoji/static/NotoEmoji-Medium.ttf', '-s20', '-r50',
-            '-v', '_Emojis2_', '-n0x10100', '0x1F912', '0x1F919'),
-    '3NotoSansSymbols_Regular_Technical_20pt.h':
-        _fc('-ffonts/Noto_Sans_Symbols/static/NotoSansSymbols-Regular.ttf', '-s20', '-r50',
-            '-v', '_Technical_', '0x2387', '0x2388', '0x238b', '0x238b', '0x2399', '0x2399'),
-    '3NotoSansSymbols2_Regular_Technical_20pt.h':
-        _fc('-ffonts/Noto_Sans_Symbols_2/NotoSansSymbols2-Regular.ttf', '-s20', '-r50',
-            '-v', '_Technical2_', '0x2318', '0x2318', '0x2325', '0x2326', '0x232B', '0x232B'),
-    '3NotoSansSymbols2_Regular_SymbolsAndShapes_20pt.h':
-        _fc('-ffonts/Noto_Sans_Symbols_2/NotoSansSymbols2-Regular.ttf', '-s20', '-r50',
-            '-v', '_SymbolsAndShapes_', '0x25AC', '0x25AC', '0x2611', '0x2611'),
-    '7NotoSansSymbols2_Regular_Chess_20pt.h':
-        _fc('-ffonts/Noto_Sans_Symbols_2/NotoSansSymbols2-Regular.ttf', '-s20', '-r50',
-            '-v', '_Chess_', '0x2654', '0x265F'),
-    '3NotoSansSymbols2_Regular_Arrows_20pt.h':
-        _fc('-ffonts/Noto_Sans_Symbols_2/NotoSansSymbols2-Regular.ttf', '-s20', '-r50',
-            '-v', '_Arrows_',
-            '0x2B6F', '0x2B73', '0x2B7E', '0x2B7E', '0x2B8C', '0x2B8C',
-            '0x2B8E', '0x2B8E', '0x2BA0', '0x2BA0'),
-    '3NotoSansSymbols2_Regular_DiamondCut_20pt.h':
-        _fc('-ffonts/Noto_Sans_Symbols_2/NotoSansSymbols2-Regular.ttf', '-s20', '-r50',
-            '-v', '_DiamondCut_', '0x2702', '0x2702', '0x2756', '0x2756'),
-    '4NotoSansSymbols2_Regular_Util_20pt.h':
-        _fc('-ffonts/Noto_Sans_Symbols_2/NotoSansSymbols2-Regular.ttf', '-s20', '-r50',
-            '-v', '_Util_', '-n0x11000',
-            '0x1F568', '0x1F56A', '0x1F5A9', '0x1F5AB', '0x1F5B3', '0x1F5BC', '0x1F5CA', '0x1F5CA'),
-    '5NotoSansSymbols2_Regular_Window_18pt.h':
-        _fc('-ffonts/Noto_Sans_Symbols_2/NotoSansSymbols2-Regular.ttf', '-s18', '-r50',
-            '-v', '_Window_', '-n0x11000', '0x1F5D5', '0x1F5DB'),
-}
-
-
-def _all_font_headers():
-    """All *.h files under FONTS_ROOT that contain a GFXfont Bitmaps array."""
-    if not FONTS_ROOT.exists():
-        return []
-    return sorted(
-        p for p in FONTS_ROOT.rglob("*.h")
-        if "Bitmaps[]" in p.read_text(encoding="utf-8", errors="replace")
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -270,31 +106,41 @@ def _fontconvert_to_files(png_path: Path, *args) -> dict:
 # Test: parser against checked-in fixture
 # ---------------------------------------------------------------------------
 
+@pytest.mark.skipif(not QMK_FIRMWARE.exists(),
+                    reason=f"no firmware checkout at {QMK_FIRMWARE}")
+def test_firmware_paths_exist():
+    """The other tests only skip on a wrong path, so a moved firmware file fails here."""
+    assert FIXTURE_BASE.exists()
+    dest = NOTO_COLOR.relative_to(FONTS_ROOT).as_posix()
+    assert f"dest: {dest}\n" in (FONTS_ROOT / "noto-fonts.yaml").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(not FIXTURE_BASE.exists(), reason=f"no fixture at {FIXTURE_BASE}")
 class TestFixtureParse:
-    @pytest.mark.skipif(not FIXTURE_BASE.exists(), reason="fixture file missing")
+    """Parses the ASCII font of the firmware's checked-in Latin header."""
+
+    def _font(self):
+        return next(f for f in parse_h_fonts(str(FIXTURE_BASE)) if f['name'] == FIXTURE_NAME)
+
     def test_parse_existing_header(self):
-        font = parse_h_file(str(FIXTURE_BASE))
-        assert font['name'] == 'NotoSans_Regular_Base_14pt7b'
+        font = self._font()
         assert font['first'] == 0x20
         assert font['last']  == 0x7e
         assert len(font['glyphs']) == 0x7e - 0x20 + 1
         assert len(font['bitmap']) > 0
 
-    @pytest.mark.skipif(not FIXTURE_BASE.exists(), reason="fixture file missing")
     def test_no_fail_assertions_on_fixture(self):
-        font = parse_h_file(str(FIXTURE_BASE))
-        fails = [i for i in run_assertions(font) if i.startswith('FAIL')]
+        fails = [i for i in run_assertions(self._font()) if i.startswith('FAIL')]
         assert fails == [], f"Unexpected FAIL assertions: {fails}"
 
-    @pytest.mark.skipif(not FIXTURE_BASE.exists(), reason="fixture file missing")
     def test_most_glyphs_have_bitmap_content(self):
-        font = parse_h_file(str(FIXTURE_BASE))
+        font = self._font()
         printable = [g for g in font['glyphs'] if g['width'] > 0]
         nonblank = sum(
             1 for g in printable
             if any(font['bitmap'][
                 g['bitmapOffset']:
-                g['bitmapOffset'] + (g['width'] * g['height'] + 7) // 8
+                g['bitmapOffset'] + glyph_size(g)
             ])
         )
         assert nonblank >= len(printable) * 0.8, \
@@ -323,7 +169,7 @@ class TestMonoRendering:
     def test_bitmap_offsets_in_bounds(self):
         font = self._font()
         for i, g in enumerate(font['glyphs']):
-            end = g['bitmapOffset'] + (g['width'] * g['height'] + 7) // 8
+            end = g['bitmapOffset'] + glyph_size(g)
             assert end <= len(font['bitmap']), \
                 f"Glyph {i} overflows bitmap"
 
@@ -331,7 +177,7 @@ class TestMonoRendering:
         font = self._font()
         for i, g in enumerate(font['glyphs']):
             start = g['bitmapOffset']
-            end   = start + (g['width'] * g['height'] + 7) // 8
+            end   = start + glyph_size(g)
             assert any(font['bitmap'][start:end]), \
                 f"Glyph {i} (U+{0x41+i:04X}) bitmap is all zeros"
 
@@ -376,7 +222,7 @@ class TestGrayscaleRendering:
         font = self._font()
         for i, g in enumerate(font['glyphs']):
             start = g['bitmapOffset']
-            end   = start + (g['width'] * g['height'] + 7) // 8
+            end   = start + glyph_size(g)
             assert any(font['bitmap'][start:end]), \
                 f"Glyph {i} (U+{0x41+i:04X}) grayscale bitmap is all zeros"
 
@@ -399,7 +245,7 @@ class TestSequenceMode:
         font = self._font_abc()
         for i, g in enumerate(font['glyphs']):
             start = g['bitmapOffset']
-            end   = start + (g['width'] * g['height'] + 7) // 8
+            end   = start + glyph_size(g)
             assert any(font['bitmap'][start:end]), \
                 f"Sequence glyph {i} bitmap is all zeros"
 
@@ -464,7 +310,7 @@ class TestCommaSequence:
         font = self._run('41, 42, 43, 44, 45')  # A B C D E
         for i, g in enumerate(font['glyphs']):
             start = g['bitmapOffset']
-            end   = start + (g['width'] * g['height'] + 7) // 8
+            end   = start + glyph_size(g)
             assert any(font['bitmap'][start:end]), \
                 f"Glyph {i} from comma sequence has empty bitmap"
 
@@ -477,7 +323,7 @@ class TestCommaSequence:
         """Bitmap offsets must stay within the flat bitmap array."""
         font = self._run('41 42, 43 44, 45')  # groups: AB, CD, E
         for i, g in enumerate(font['glyphs']):
-            end = g['bitmapOffset'] + (g['width'] * g['height'] + 7) // 8
+            end = g['bitmapOffset'] + glyph_size(g)
             assert end <= len(font['bitmap']), \
                 f"Glyph {i} offset+size overflows bitmap"
 
@@ -543,16 +389,18 @@ class TestWideOffsets:
 
 @pytest.mark.skipif(not NOTO_COLOR.exists(),
                     reason="NotoColorEmoji font not present — "
-                           "download it to fonts/Noto_CEmoji/")
+                           f"download it to {NOTO_COLOR}")
 class TestColorEmoji:
     def _font(self):
         return h_to_font(run_fontconvert(
-            f'-f{NOTO_COLOR}', '-s20', '-g', '-r50',
+            f'-f{NOTO_COLOR}', '-s20', '-g', '-r50', '-b32',
             '-v_PyTestEmoji_', '0x1f600', '0x1f60f'
         ))
 
     def test_glyph_count(self):
-        assert len(self._font()['glyphs']) == 0x1f60f - 0x1f600 + 1
+        font = self._font()
+        assert (font['first'], font['last']) == (0x1f600, 0x1f60f)
+        assert len(font['glyphs']) == 0x1f60f - 0x1f600 + 1
 
     def test_no_fail_assertions(self):
         fails = [i for i in run_assertions(self._font()) if i.startswith('FAIL')]
@@ -566,7 +414,7 @@ class TestColorEmoji:
             if g['width'] > 0 and g['height'] > 0 and
                any(font['bitmap'][
                    g['bitmapOffset']:
-                   g['bitmapOffset'] + (g['width'] * g['height'] + 7) // 8
+                   g['bitmapOffset'] + glyph_size(g)
                ])
         )
         assert nonblank >= len(font['glyphs']) * 0.8, \
@@ -592,7 +440,7 @@ class TestColorEmoji:
         assert g['width'] > 0 and g['height'] > 0, \
             "Flag glyph has zero dimensions — HarfBuzz shaping may have failed"
         start = g['bitmapOffset']
-        end   = start + (g['width'] * g['height'] + 7) // 8
+        end   = start + glyph_size(g)
         assert any(font['bitmap'][start:end]), \
             "Flag glyph bitmap is all zeros — BGRA+HarfBuzz path broken"
 
@@ -647,7 +495,7 @@ class TestColorEmojiFlags:
     call (-S with all regional-indicator pairs) and writes a contact-sheet PNG.
 
     Visual inspection:
-        cd AdafruitGFX/fontconvert/tests
+        cd Adafruit-GFX-Library/fontconvert/tests
         pytest -v -k TestColorEmojiFlags
         # → font_test_output/NotoColorEmoji_Regular_Flags_20pt*_sheet.png
     """
@@ -672,7 +520,7 @@ class TestColorEmojiFlags:
                 blank.append(_FLAG_CODES[i])
                 continue
             start = g['bitmapOffset']
-            end   = start + (g['width'] * g['height'] + 7) // 8
+            end   = start + glyph_size(g)
             if not any(font['bitmap'][start:end]):
                 blank.append(_FLAG_CODES[i])
         assert not blank, f"Flags with empty bitmaps: {blank}"
@@ -864,11 +712,11 @@ class TestOutline:
         assert g_plain['height'] == g_zero['height']
         plain_bits = font_plain['bitmap'][
             g_plain['bitmapOffset']:
-            g_plain['bitmapOffset'] + (g_plain['width'] * g_plain['height'] + 7) // 8
+            g_plain['bitmapOffset'] + glyph_size(g_plain)
         ]
         zero_bits = font_zero['bitmap'][
             g_zero['bitmapOffset']:
-            g_zero['bitmapOffset'] + (g_zero['width'] * g_zero['height'] + 7) // 8
+            g_zero['bitmapOffset'] + glyph_size(g_zero)
         ]
         assert list(plain_bits) == list(zero_bits), \
             "-O 0 produced a different bitmap from no -O flag"
@@ -929,7 +777,7 @@ class TestOutlinePNGs:
     variant so the effect can be inspected visually.
 
     Visual inspection:
-        cd AdafruitGFX/fontconvert/tests
+        cd Adafruit-GFX-Library/fontconvert/tests
         pytest -v -k TestOutlinePNGs
         # → font_test_output/outline_O{N}_az_sheet.png  (N = 0..3)
         # → font_test_output/…_O{N}_flags_sheet.png      (if NotoColorEmoji present)
@@ -1000,8 +848,8 @@ class TestOutlinePNGs:
 # Test: lang_layer flags (from lang_lut.h) × outline thicknesses
 # ---------------------------------------------------------------------------
 
-# Country codes extracted from enum lang_layer in
-# qmk_firmware/keyboards/handwired/polykybd/lang/lang_lut.h
+# Country codes of the first 27 entries of enum lang_layer in
+# qmk_firmware/keyboards/polykybd/lang/lang_lut.h
 # Each LANG_XXYY entry uses YY as the ISO 3166-1 alpha-2 country code.
 _LANG_LAYER_COUNTRIES = [
     'US',  # LANG_ENUS
@@ -1047,16 +895,16 @@ _LANG_SHARPNESSES         = [0.0, 0.5, 1.0, 2.0]
                            f"{NOTO_COLOR}")
 class TestLangLayerFlags:
     """
-    Renders all country flags from the lang_layer enum in lang_lut.h for three
+    Renders the flags in _LANG_LAYER_COUNTRIES for three
     outline thicknesses (0, 1, 2) and writes a contact-sheet PNG for each to
     font_test_output/ for visual comparison.
 
-    Flags correspond to the 27 keyboard language layers: US, DE, FR, ES, PT,
+    They are the flags of the first 27 keyboard language layers: US, DE, FR, ES, PT,
     IT, TR, KR, JP, SA, GR, UA, RU, BY, KZ, BG, PL, RO, CN, NL, IL, SE, FI,
     NO, DK, HU, CZ.
 
     Visual inspection:
-        cd AdafruitGFX/fontconvert/tests
+        cd Adafruit-GFX-Library/fontconvert/tests
         pytest -v -k TestLangLayerFlags
         # → font_test_output/lang_flags_O{N}_sheet.png  (N = 0, 1, 2)
     """
@@ -1086,7 +934,7 @@ class TestLangLayerFlags:
             if g['width'] <= 0 or g['height'] <= 0 or not any(
                 font['bitmap'][
                     g['bitmapOffset']:
-                    g['bitmapOffset'] + (g['width'] * g['height'] + 7) // 8
+                    g['bitmapOffset'] + glyph_size(g)
                 ]
             )
         ]
@@ -1267,23 +1115,24 @@ class TestLangLayerFlags:
 # Test: all GFXfont headers in the firmware fonts tree
 # ---------------------------------------------------------------------------
 
-_HEADERS = _all_font_headers()
+_FIRMWARE_FONTS = _all_firmware_fonts()
 
 
 @pytest.mark.skipif(not FONTS_ROOT.exists(), reason=f"fonts root not found: {FONTS_ROOT}")
 class TestAllFirmwareFonts:
     """
-    Parses every *.h file containing a GFXfont Bitmaps array under
-    qmk_firmware/keyboards/handwired/polykybd/base/fonts/ (including subfolders)
-    and checks structural integrity — no FAIL assertions, offsets in bounds.
+    Parses every GFXfont in the *.h files under qmk_firmware/keyboards/polykybd/fonts/
+    (including generated/), checks structural integrity (no FAIL assertions, offsets
+    in bounds) and writes a contact sheet to font_test_output/.
 
-    Each font becomes a separate parametrized test case.
+    Each font is a separate test case. To compare the headers with what fontconvert
+    renders now, run generate_fonts.py --check in that folder.
     """
 
-    @pytest.mark.parametrize("h_path", _HEADERS, ids=[p.name for p in _HEADERS])
-    def test_parse_and_validate(self, h_path):
-        font = parse_h_file(str(h_path))
-        assert len(font['glyphs']) > 0, "No glyphs found"
+    @pytest.mark.parametrize("h_path,font", _FIRMWARE_FONTS,
+                             ids=[f"{h.name}:{f['name']}" for h, f in _FIRMWARE_FONTS])
+    def test_parse_and_validate(self, h_path, font):
+        assert len(font['glyphs']) == font['last'] - font['first'] + 1
         assert len(font['bitmap']) > 0, "Empty bitmap"
         fails = [i for i in run_assertions(font) if i.startswith('FAIL')]
         assert fails == [], f"FAIL assertions in {h_path.name}:\n" + "\n".join(fails)
@@ -1291,11 +1140,4 @@ class TestAllFirmwareFonts:
         out_dir = Path(__file__).parent / 'font_test_output'
         out_dir.mkdir(exist_ok=True)
         sheet_path = out_dir / f"{font['name']}_sheet.png"
-
-        is_generated = 'generated' in h_path.parts
-        if is_generated and h_path.name in _GENERATED_FONT_ARGS:
-            _fontconvert_to_files(sheet_path, *_GENERATED_FONT_ARGS[h_path.name])
-        else:
-            sheet_path.with_suffix('.h').write_bytes(h_path.read_bytes())
-
         make_sheet_png(font, str(sheet_path), scale=4, cols=16)
