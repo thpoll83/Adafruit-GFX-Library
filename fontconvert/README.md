@@ -134,6 +134,7 @@ Test classes:
 | `TestGrayscaleRendering` | Same range with `-g` grayscale mode |
 | `TestSequenceMode` | HarfBuzz `-S` space-separated mode with 3-glyph ABC sequence |
 | `TestCommaSequence` | `-S` comma-separated multi-glyph syntax: count, content, backward compat |
+| `TestWideOffsets` | A font with more than 65535 bitmap bytes keeps its full glyph offsets (range, `-S` and `-C` mode), and the tool prints the hint for 16-bit consumers |
 | `TestColorEmoji` | Smileys 0x1F600–0x1F60F from NotoColorEmoji (BGRA→1-bit pipeline) |
 | `TestColorEmojiFlags` | All 258 ISO 3166-1 country flags from NotoColorEmoji (comma-separated `-S`) |
 | `TestFlagDitheringVariants` | All 5 dithering modes × 3 exposure values for flags — writes 15 contact-sheet PNGs |
@@ -293,4 +294,8 @@ edges, 1px silhouette. `-I`/`-E` are BGRA-only; `-O` still works on gray/mono.
   still works row-major internally (`enbit` / the `s_cap` capture), then `emit_buf_col`
   (`dither.c`) transposes to column-native at the single per-glyph emit point.
 - Glyph array: `{ bitmapOffset, width, height, xAdvance, xOffset, yOffset }`
+  - `bitmapOffset` is written in full, also above 65535. The consumer's
+    `GFXglyph.bitmapOffset` must then be 32-bit, as in this fork's `gfxfont.h` and the
+    PolyKybd firmware since font pack ABI 4. Upstream Adafruit_GFX has `uint16_t`.
+    fontconvert prints one `Info:` line on stderr when a font goes above that limit.
 - Font struct: `{ *bitmap, *glyphs, first, last, yAdvance }` — range mode uses actual codepoints for `first`/`last`; sequence mode uses `first` = the `-F` base codepoint (default 0) and `last` = `first + glyph_count - 1`

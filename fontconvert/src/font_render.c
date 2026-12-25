@@ -79,6 +79,19 @@ int setup_face_size(FT_Face face) {
 	return 0;
 }
 
+// Hint, once per run, that this font needs a consumer with 32-bit glyph offsets.
+// The value written to the header is correct at any size, but a consumer whose
+// GFXglyph.bitmapOffset is uint16_t (upstream Adafruit_GFX) cannot hold it.
+static void hint_wide_offset(int bitmapOffset) {
+	static int printed = 0;
+	if (printed || bitmapOffset <= 0xFFFF) return;
+	printed = 1;
+	fprintf(stderr,
+	        "Info: glyph bitmap offsets go above 65535 (first: %d). The font "
+	        "needs a 32-bit GFXglyph.bitmapOffset; for a consumer with a "
+	        "uint16_t one, split it into smaller ranges.\n", bitmapOffset);
+}
+
 int extract_range_ft(GFXglyph *table, glyph_name *names, FT_Face face,
                      FT_ULong first, FT_ULong last, int *bitmapOffset) {
 	FT_ULong codepoint;
@@ -131,6 +144,7 @@ int extract_range_ft(GFXglyph *table, glyph_name *names, FT_Face face,
 		bitmap = &(face->glyph->bitmap);
 		rec = (FT_BitmapGlyphRec *)glyph;
 
+		hint_wide_offset(*bitmapOffset);
 		table[table_idx].bitmapOffset = *bitmapOffset;
 		table[table_idx].xAdvance = face->glyph->advance.x >> 6;
 		table[table_idx].xOffset = rec->left;
@@ -244,6 +258,7 @@ static int shape_render_group(GFXglyph *table, glyph_name *names,
 		FT_Bitmap        *bitmap = &face->glyph->bitmap;
 		FT_BitmapGlyphRec *rec   = (FT_BitmapGlyphRec *)ft_glyph;
 
+		hint_wide_offset(*bitmapOffset);
 		table[*written].bitmapOffset = *bitmapOffset;
 		table[*written].xAdvance     = face->glyph->advance.x >> 6;
 		table[*written].xOffset      = rec->left;
@@ -437,6 +452,7 @@ static void composite_render_group(GFXglyph *table, glyph_name *names,
 	int CW = have ? (maxR - minL) : 0;
 	int CH = have ? (maxB - minT) : 0;
 
+	hint_wide_offset(*bitmapOffset);
 	table[*written].bitmapOffset = *bitmapOffset;
 	table[*written].width    = CW;
 	table[*written].height   = CH;
