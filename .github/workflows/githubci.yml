@@ -33,4 +33,9 @@ jobs:
       env:
         GH_REPO_TOKEN: ${{ secrets.GH_REPO_TOKEN }}
         PRETTYNAME : "Adafruit GFX Library"
-      run: bash ci/doxy_gen_and_deploy.sh
+      # The upload to gh-pages needs the token, and it is not set in this fork. Without
+      # it, run the script as for a pull request: it still fails on doxygen warnings,
+      # and it stops before the upload.
+      run: |
+        if [ -z "$GH_REPO_TOKEN" ]; then export GITHUB_EVENT_NAME=pull_request; fi
+        bash ci/doxy_gen_and_deploy.sh
