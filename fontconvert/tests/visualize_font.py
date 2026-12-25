@@ -54,6 +54,11 @@ def _write_png(path: str, rows, width: int, height: int) -> None:
 # Parser
 # ---------------------------------------------------------------------------
 
+def glyph_size(glyph: dict) -> int:
+    """Bitmap bytes of one glyph: column-native, ceil(h / 8) bytes per column."""
+    return glyph['width'] * ((glyph['height'] + 7) // 8)
+
+
 def parse_h_file(path: str) -> dict:
     """Return dict: name, bitmap (bytes), glyphs (list of dicts), first, last, yAdvance."""
     text = Path(path).read_text(encoding="utf-8", errors="replace")
@@ -129,7 +134,7 @@ def parse_h_file(path: str) -> dict:
         for g in glyphs:
             g['bitmapOffset'] = offset
             if g['width'] > 0 and g['height'] > 0:
-                offset += (g['width'] * g['height'] + 7) // 8
+                offset += glyph_size(g)
 
     return dict(
         name=font_name,
@@ -150,21 +155,25 @@ def glyph_to_rows(glyph: dict, bitmap: bytes, scale: int = 4):
 
     Pixel encoding mirrors the physical OLED: bit=1 (lit) → 255 (white),
     bit=0 (dark/off) → 0 (black).
+
+    Reads the column-native layout fontconvert emits (byte = x * cb + (y >> 3), bit
+    y & 7, LSB at the top). Row-major headers, such as this repo's Fonts/, do not
+    decode.
     """
     w, h = glyph['width'], glyph['height']
     if w <= 0 or h <= 0:
         return [[0] * scale] * scale  # 1×1 upscaled dark tile
 
     offset = glyph['bitmapOffset']
+    cb = (h + 7) // 8  # bytes per column
     rows = []
     for py in range(h * scale):
         gy = py // scale
         row = []
         for px in range(w * scale):
             gx = px // scale
-            bit_idx  = gy * w + gx
-            byte_pos = offset + bit_idx // 8
-            bit_pos  = 7 - (bit_idx % 8)
+            byte_pos = offset + gx * cb + (gy >> 3)
+            bit_pos  = gy & 7
             pixel = 255 if (byte_pos < len(bitmap) and
                             (bitmap[byte_pos] >> bit_pos) & 1) else 0
             row.append(pixel)
@@ -242,7 +251,7 @@ def run_assertions(font: dict, min_nonblank: int = 0) -> list:
             issues.append(f"FAIL: glyph 0x{cp:X} has negative dimensions "
                           f"({g['width']}x{g['height']})")
         if g['width'] > 0 and g['height'] > 0:
-            end_byte = g['bitmapOffset'] + (g['width'] * g['height'] + 7) // 8
+            end_byte = g['bitmapOffset'] + glyph_size(g)
             if end_byte > len(bitmap):
                 issues.append(
                     f"FAIL: glyph 0x{cp:X} bitmapOffset {g['bitmapOffset']} "
