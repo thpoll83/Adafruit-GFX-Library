@@ -51,6 +51,7 @@ font_test_output/.  All verified passing as of 2026-04-27.
 """
 
 import itertools
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -479,6 +480,61 @@ class TestCommaSequence:
             end = g['bitmapOffset'] + (g['width'] * g['height'] + 7) // 8
             assert end <= len(font['bitmap']), \
                 f"Glyph {i} offset+size overflows bitmap"
+
+
+# ---------------------------------------------------------------------------
+# Test: glyph offsets above 65535
+# ---------------------------------------------------------------------------
+
+@pytest.mark.skipif(not DEJAVU.exists(), reason="DejaVuSans not installed")
+class TestWideOffsets:
+    """
+    A font with more than 64 KB of bitmap data keeps its full glyph offsets.
+
+    The offsets are read from the header text here, not with parse_h_file():
+    that function recomputes offsets that wrapped at 65536 and would hide the bug.
+    """
+
+    FIRST, LAST = 0x21, 0x7e
+    SEQ = ', '.join(f'{cp:X}' for cp in range(FIRST, LAST + 1))
+    MODES = {
+        'range':     ('0x21', '0x7e'),
+        'sequence':  ('-S', SEQ),
+        'composite': ('-C', '-S', SEQ),
+    }
+
+    def _run(self, mode, px):
+        """Return (glyph rows (offset, w, h), bitmap byte count, stderr)."""
+        if not FONTCONVERT.exists():
+            pytest.skip(f"fontconvert binary not found at {FONTCONVERT}")
+        res = subprocess.run([str(FONTCONVERT), f'-f{DEJAVU}', f'-p{px}',
+                              '-v_Wide_', *self.MODES[mode]],
+                             capture_output=True, text=True)
+        assert res.returncode == 0, res.stderr
+        bitmap, rest = res.stdout.split('Bitmaps[] PROGMEM = {', 1)[1].split('};', 1)
+        bitmap = re.sub(r'/\*.*?\*/', '', bitmap, flags=re.DOTALL)
+        rows = re.findall(r'^  \{\s*(\d+),\s*(\d+),\s*(\d+),', rest, re.MULTILINE)
+        return ([tuple(map(int, r)) for r in rows],
+                len(re.findall(r'0x[0-9A-Fa-f]{2}', bitmap)), res.stderr)
+
+    @pytest.mark.parametrize('mode', MODES)
+    def test_late_glyph_offsets(self, mode):
+        glyphs, n_bytes, _ = self._run(mode, 150)
+        assert len(glyphs) == self.LAST - self.FIRST + 1
+        assert n_bytes > 65535
+        # Column-native bitmaps: each glyph takes w * ceil(h / 8) bytes.
+        expected = 0
+        for i, (offset, w, h) in enumerate(glyphs):
+            assert offset == expected, f"glyph {i}: offset {offset}, expected {expected}"
+            expected += w * ((h + 7) // 8)
+        assert expected == n_bytes
+        assert glyphs[-1][0] > 65535
+
+    @pytest.mark.parametrize('mode', MODES)
+    def test_hint_for_16_bit_consumers(self, mode):
+        """One hint per run above 65535, none below."""
+        assert self._run(mode, 150)[2].count('32-bit GFXglyph.bitmapOffset') == 1
+        assert '32-bit GFXglyph.bitmapOffset' not in self._run(mode, 20)[2]
 
 
 # ---------------------------------------------------------------------------
