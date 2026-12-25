@@ -60,90 +60,81 @@ def glyph_size(glyph: dict) -> int:
 
 
 def parse_h_file(path: str) -> dict:
-    """Return dict: name, bitmap (bytes), glyphs (list of dicts), first, last, yAdvance."""
+    """The first font of a header. fontconvert writes one font per run."""
+    return parse_h_fonts(path)[0]
+
+
+def parse_h_fonts(path: str) -> list:
+    """Every GFXfont in a header, in file order.
+
+    One dict per font: name, bitmap (bytes), glyphs (list of dicts), first, last,
+    yAdvance. The firmware's headers hold many fonts each. A font without a
+    bitmap (HelperFont in gfx_icons.h) is left out.
+    """
     text = Path(path).read_text(encoding="utf-8", errors="replace")
+    # The comments hold hex literals too, e.g. "/* range 0 (0x20 - 0x7e): */".
+    text = re.sub(r'/\*.*?\*/|//[^\n]*', '', text, flags=re.DOTALL)
 
-    # Bitmap array — works for both range-mode and sequence-mode headers
-    m = re.search(
-        r'const uint8_t (\w+)Bitmaps\[\].*?=\s*\{(.*?)\};',
-        text, re.DOTALL
-    )
-    if not m:
-        raise ValueError(f"No *Bitmaps[] array found in {path}")
-    font_name = m.group(1)
-    # Strip C block comments before extracting hex bytes — the range annotations
-    # embedded as comments (e.g. "/* range 0 (0x20 - 0x7e): */") contain hex
-    # literals that would otherwise be mistakenly parsed as bitmap data.
-    bitmap_content = re.sub(r'/\*.*?\*/', '', m.group(2), flags=re.DOTALL)
-    bitmap_bytes = bytes(
-        int(x, 16) for x in re.findall(r'0x([0-9A-Fa-f]{2})', bitmap_content)
-    )
-
+    bitmaps = {
+        m.group(1): bytes(int(x, 16) for x in re.findall(r'0x([0-9A-Fa-f]{2})', m.group(2)))
+        for m in re.finditer(r'const uint8_t (\w+)Bitmaps\[\][^={]*=\s*\{(.*?)\}\s*;',
+                             text, re.DOTALL)
+    }
     # Glyph array  { bmpOff, w, h, xAdv, xOff, yOff }
-    m = re.search(
-        r'const GFXglyph \w+Glyphs\[\].*?=\s*\{(.*?)\};',
-        text, re.DOTALL
-    )
-    if not m:
-        raise ValueError(f"No *Glyphs[] array found in {path}")
-    glyphs = [
-        {
-            'bitmapOffset': int(gm.group(1)),
-            'width':        int(gm.group(2)),
-            'height':       int(gm.group(3)),
-            'xAdvance':     int(gm.group(4)),
-            'xOffset':      int(gm.group(5)),
-            'yOffset':      int(gm.group(6)),
-        }
-        for gm in re.finditer(
-            r'\{\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(-?\d+),\s*(-?\d+)\s*\}',
-            m.group(1)
+    glyph_arrays = {
+        m.group(1): [
+            dict(zip(('bitmapOffset', 'width', 'height', 'xAdvance', 'xOffset', 'yOffset'),
+                     map(int, row)))
+            for row in re.findall(
+                r'\{\s*(\d+),\s*(\d+),\s*(\d+),\s*(-?\d+),\s*(-?\d+),\s*(-?\d+)\s*\}',
+                m.group(2))
+        ]
+        for m in re.finditer(r'const GFXglyph (\w+)Glyphs\[\][^={]*=\s*\{(.*?)\}\s*;',
+                             text, re.DOTALL)
+    }
+
+    fonts = []
+    for m in re.finditer(
+            r'const GFXfont (\w+)\s+PROGMEM\s*=\s*\{'
+            r'\s*\(uint8_t\s*\*\)\s*(\w+)Bitmaps\s*,'
+            r'\s*\(GFXglyph\s*\*\)\s*(\w+)Glyphs\s*,'
+            r'\s*0x([0-9A-Fa-f]+)\s*,\s*0x([0-9A-Fa-f]+)\s*,\s*(\d+)\s*\}', text):
+        name, bitmap_name, glyphs_name, first, last, y_advance = m.groups()
+        if bitmap_name not in bitmaps or glyphs_name not in glyph_arrays:
+            raise ValueError(f"{name}: {bitmap_name}Bitmaps[] or {glyphs_name}Glyphs[] "
+                             f"not found in {path}")
+        font = dict(
+            name=name,
+            bitmap=bitmaps[bitmap_name],
+            glyphs=glyph_arrays[glyphs_name],
+            first=int(first, 16),
+            last=int(last, 16),
+            yAdvance=int(y_advance),
         )
-    ]
+        _unwrap_offsets(font)
+        fonts.append(font)
+    if not fonts:
+        raise ValueError(f"No GFXfont found in {path}")
+    return fonts
 
-    # Font struct — try range-mode format first, fall back to sequence-mode
-    m = re.search(
-        r'const GFXfont \w+ PROGMEM\s*=\s*\{.*?'
-        r'0x([0-9A-Fa-f]+),\s*// first\s*\n\s*'
-        r'0x([0-9A-Fa-f]+),\s*// last\s*\n\s*'
-        r'(\d+)',
-        text, re.DOTALL
-    )
-    first_cp  = int(m.group(1), 16) if m else 0
-    last_cp   = int(m.group(2), 16) if m else len(glyphs) - 1
-    y_advance = int(m.group(3))     if m else 0
 
-    # GFXglyph.bitmapOffset was uint16_t (max 65535) before the PolyKybd font pack
-    # ABI 4, and headers made then wrap at 65536 in very large fonts (e.g. all
-    # country flags in one header).  Detect wrapping by
-    # checking for any non-monotonic transition between consecutive non-zero glyphs,
-    # and only then recompute using flat packing (the fontconvert output format).
-    # All other fonts keep their stored offsets as the ground truth — older Adafruit
-    # fonts (FreeSans, etc.) may have offsets that don't match a simple formula.
-    def _has_overflow(gs):
-        prev = -1
-        for g in gs:
-            if g['width'] > 0 and g['height'] > 0:
-                if g['bitmapOffset'] < prev:
-                    return True
-                prev = g['bitmapOffset']
-        return False
+def _unwrap_offsets(font: dict) -> None:
+    """Recompute offsets that wrapped at 65536.
 
-    if _has_overflow(glyphs):
-        offset = 0
-        for g in glyphs:
-            g['bitmapOffset'] = offset
-            if g['width'] > 0 and g['height'] > 0:
-                offset += glyph_size(g)
-
-    return dict(
-        name=font_name,
-        bitmap=bitmap_bytes,
-        glyphs=glyphs,
-        first=first_cp,
-        last=last_cp,
-        yAdvance=y_advance,
-    )
+    GFXglyph.bitmapOffset was uint16_t before the PolyKybd font pack ABI 4, so
+    headers made then wrap in fonts with more than 64 KB of bitmap data (e.g. all
+    country flags in one header). Offsets that go down in a smaller font are real:
+    gfx_icons.h stores some bitmaps out of glyph order.
+    """
+    if len(font['bitmap']) <= 0x10000:
+        return
+    drawn = [g for g in font['glyphs'] if g['width'] > 0 and g['height'] > 0]
+    if all(a['bitmapOffset'] <= b['bitmapOffset'] for a, b in zip(drawn, drawn[1:])):
+        return
+    offset = 0
+    for g in drawn:
+        g['bitmapOffset'] = offset
+        offset += glyph_size(g)
 
 
 # ---------------------------------------------------------------------------
@@ -279,7 +270,7 @@ def run_assertions(font: dict, min_nonblank: int = 0) -> list:
 
 _DEFAULT_SCAN_DIR = (
     Path(__file__).parent.parent.parent.parent /
-    "qmk_firmware/keyboards/handwired/polykybd/base/fonts/generated"
+    "qmk_firmware/keyboards/polykybd/fonts/generated"
 )
 
 
@@ -355,14 +346,19 @@ def generate_header(args) -> str:
 
 
 def process_font_file(h_path: str, args) -> bool:
-    """Parse one .h file, print a summary, write PNGs.  Returns True if any FAIL fired."""
+    """Process every font in one .h file.  Returns True if any FAIL fired."""
     print(f"\nParsing: {h_path}")
     try:
-        font = parse_h_file(h_path)
+        fonts = parse_h_fonts(h_path)
     except Exception as exc:
         print(f"  ERROR: {exc}")
         return False
+    # A list, not a generator: any() must not stop at the first FAIL.
+    return any([process_font(font, args) for font in fonts])
 
+
+def process_font(font: dict, args) -> bool:
+    """Print a summary of one font, write PNGs.  Returns True if any FAIL fired."""
     print(f"  Font name : {font['name']}")
     print(f"  Codepoints: 0x{font['first']:X} – 0x{font['last']:X}  "
           f"({len(font['glyphs'])} glyphs)")
@@ -405,11 +401,12 @@ def main() -> int:
         if not scan_path.is_dir():
             print(f"Error: scan directory not found: {scan_path}", file=sys.stderr)
             return 1
-        headers = sorted(scan_path.glob("*.h"))
+        headers = sorted(h for h in scan_path.glob("*.h")
+                         if "Bitmaps[]" in h.read_text(encoding="utf-8", errors="replace"))
         if not headers:
-            print(f"No .h files found in {scan_path}", file=sys.stderr)
+            print(f"No font headers found in {scan_path}", file=sys.stderr)
             return 1
-        print(f"Scanning {scan_path}  ({len(headers)} headers found)")
+        print(f"Scanning {scan_path}  ({len(headers)} font headers found)")
         any_fail = False
         for h in headers:
             any_fail |= process_font_file(str(h), args)

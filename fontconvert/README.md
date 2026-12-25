@@ -74,7 +74,7 @@ Output is written to stdout; redirect to a `.h` file:
 
 ```bash
 fontconvert -f fonts/noto-sans/NotoSans-Regular.ttf -s14 -v _Base_ 0x20 0x7e \
-    > base/fonts/generated/NotoSans_Regular_Base_14pt.h
+    > NotoSans_Regular_Base_14pt.h
 ```
 
 ## Hinting (`-H`) — matters most for small 1-bit text
@@ -125,11 +125,17 @@ The test suite always runs against `cmake-build-debug/fontconvert` (hardcoded in
 `tests/test_gfx_fonts.py`).  It does **not** test the installed binary.  To test
 a release build, point `FONTCONVERT` in that file at `cmake-build-release/fontconvert`.
 
+The firmware tests need a `qmk_firmware` checkout next to this repo. The emoji and flag
+tests also need NotoColorEmoji, which is not in git: run `dl-fonts.sh` in
+`qmk_firmware/keyboards/polykybd/fonts/`, or download the one URL from
+`noto-fonts.yaml` there to its `dest`. Without them those tests skip.
+
 Test classes:
 
 | Class | What it covers |
 |-------|---------------|
-| `TestFixtureParse` | Parses the checked-in NotoSans Base header and verifies structure |
+| `test_firmware_paths_exist` | Fails when a `qmk_firmware` checkout is present but the fonts are not at the paths the tests use |
+| `TestFixtureParse` | Parses the ASCII font in the firmware's `generated/latin_fonts.h` and verifies structure |
 | `TestMonoRendering` | Renders A–Z from DejaVuSans in monochrome via fontconvert |
 | `TestGrayscaleRendering` | Same range with `-g` grayscale mode |
 | `TestSequenceMode` | HarfBuzz `-S` space-separated mode with 3-glyph ABC sequence |
@@ -138,7 +144,7 @@ Test classes:
 | `TestColorEmoji` | Smileys 0x1F600–0x1F60F from NotoColorEmoji (BGRA→1-bit pipeline) |
 | `TestColorEmojiFlags` | All 258 ISO 3166-1 country flags from NotoColorEmoji (comma-separated `-S`) |
 | `TestFlagDitheringVariants` | All 5 dithering modes × 3 exposure values for flags — writes 15 contact-sheet PNGs |
-| `TestAllFirmwareFonts` | Every `*.h` GFXfont under `base/fonts/` — parses, validates, **writes a contact-sheet PNG** to `tests/font_test_output/` |
+| `TestAllFirmwareFonts` | Every GFXfont in the `*.h` files under `qmk_firmware/keyboards/polykybd/fonts/`, one test per font — parses, validates, **writes a contact-sheet PNG** to `tests/font_test_output/` |
 
 Run just the firmware-font sweep with PNG output:
 
@@ -148,7 +154,7 @@ pytest -v -k TestAllFirmwareFonts
 # → writes one PNG per font to tests/font_test_output/
 ```
 
-Visual inspection of a single header:
+Visual inspection of a single header (one contact sheet per font in it):
 
 ```bash
 python tests/visualize_font.py path/to/Font.h --out-dir out/
