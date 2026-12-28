@@ -384,6 +384,38 @@ class TestWideOffsets:
 
 
 # ---------------------------------------------------------------------------
+# Test: -R turns the glyphs 90 degrees clockwise
+# ---------------------------------------------------------------------------
+
+class TestTurnedGlyphs:
+    """L, T and F of DejaVu are straight strokes, so the turned bitmap has to be the
+    original one turned, pixel for pixel."""
+
+    ARGS = (f'-f{DEJAVU}', '-p32', '-Hnone', '-v_Turn_')
+
+    @pytest.mark.parametrize('letter', 'LTF')
+    def test_is_the_original_turned(self, letter):
+        cp = hex(ord(letter))
+        plain  = h_to_font(run_fontconvert(*self.ARGS, cp, cp))
+        turned = h_to_font(run_fontconvert(*self.ARGS, '-R', cp, cp))
+        before = [list(r) for r in glyph_to_rows(plain['glyphs'][0], plain['bitmap'], scale=1)]
+        after  = [list(r) for r in glyph_to_rows(turned['glyphs'][0], turned['bitmap'], scale=1)]
+        assert after == [list(r) for r in zip(*before[::-1])]
+
+    def test_metrics(self):
+        for g in h_to_font(run_fontconvert(*self.ARGS, '-R', '0x41', '0x5a'))['glyphs']:
+            assert g['xAdvance'] == g['width'] + 2
+            assert (g['xOffset'], g['yOffset']) == (1, -(g['height'] // 2))
+
+    def test_refuses_sequences(self):
+        if not FONTCONVERT.exists():
+            pytest.skip(f"fontconvert binary not found at {FONTCONVERT}")
+        res = subprocess.run([str(FONTCONVERT), *self.ARGS, '-R', '-S', '41 42'],
+                             capture_output=True, text=True)
+        assert res.returncode != 0 and '-R' in res.stderr
+
+
+# ---------------------------------------------------------------------------
 # Test: BGRA color-emoji path (NotoColorEmoji) — skipped until font present
 # ---------------------------------------------------------------------------
 

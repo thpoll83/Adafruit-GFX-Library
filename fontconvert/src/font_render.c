@@ -177,6 +177,13 @@ int extract_range_ft(GFXglyph *table, glyph_name *names, FT_Face face,
 			table[table_idx].yOffset  = scale_metric(1 - rec->top, out_h, (int)bitmap->rows);
 		}
 
+		// -R: see types.h. The old bearing and advance are vertical now.
+		if (s.rotate) {
+			table[table_idx].xAdvance = out_w + 2;
+			table[table_idx].xOffset  = 1;
+			table[table_idx].yOffset  = -(out_h / 2);
+		}
+
 		// Column-native (OLED page): render_bitmap_to_bits emits w*cb whole
 		// bytes (cb=(h+7)/8), so no per-glyph partial byte to pad.
 		*bitmapOffset += out_w * ((out_h + 7) / 8);

@@ -70,7 +70,7 @@ int range_count(const ch_range *range) {
 
 void print_usage(char *argv[]) {
 	fprintf(stderr,
-	        "usage: %s -f FONTFILE [-s SIZE] [-p PIXELS] [-v VARIANT] [-g] [-r H] [-Y YADV] [-X DX] [-W W] [-w WGHT] [-H HINT]\n"
+	        "usage: %s -f FONTFILE [-s SIZE] [-p PIXELS] [-v VARIANT] [-g] [-r H] [-Y YADV] [-X DX] [-W W] [-w WGHT] [-H HINT] [-R]\n"
 	        "       %*s [-N] [-I] [-E] [-D MODE] [-e EXPOSURE] [-c CONTRAST] [-o OFFSET|-n OFFSET] [-b BITS]\n"
 	        "       %*s [-S \"G[,G]...\" [-F CP] [-C] | RANGES]\n"
 	        "       where G = space-separated hex codepoints for one glyph\n",
@@ -151,6 +151,11 @@ void print_usage(char *argv[]) {
 	        "              and FreeType does not silently fall back to its own\n"
 	        "              autohinter when the face has even a stub `prep` table —\n"
 	        "              so `native` renders such a font completely unhinted.\n");
+	fprintf(stderr,
+	        "    -R        Turn each glyph 90 degrees clockwise, for the fonts of a\n"
+	        "              vertical script (Mongolian), whose letters lie on their\n"
+	        "              side.  A glyph gets 1 px on either side and is centred on\n"
+	        "              the cursor line; place it with -Y.  Ranges only, not -S.\n");
 	fprintf(stderr,
 	        "    -D MODE   Dithering algorithm used when -g is active (default: fs):\n"
 	        "                fs        Floyd-Steinberg error diffusion — smooth\n"
@@ -314,7 +319,7 @@ int parse_args(int argc, char *argv[], char **fontFileName,
 	if (argc <= 1)
 		return -1;
 
-	while ((opt = getopt(argc, argv, "dgCNIEs:f:v:r:o:n:S:W:w:D:e:c:G:B:U:O:b:F:Y:X:H:p:")) != -1) {
+	while ((opt = getopt(argc, argv, "dgCNIERs:f:v:r:o:n:S:W:w:D:e:c:G:B:U:O:b:F:Y:X:H:p:")) != -1) {
 		switch (opt) {
 		case 's':
 			if (!optarg) { printf("Missing value for argument s!\n"); return -1; }
@@ -382,6 +387,10 @@ int parse_args(int argc, char *argv[], char **fontFileName,
 
 		case 'E':
 			s.edge_preserve = 1;
+			break;
+
+		case 'R':
+			s.rotate = 1;
 			break;
 
 		case 'd':
