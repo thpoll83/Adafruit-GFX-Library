@@ -234,8 +234,10 @@ int main(int argc, char *argv[]) {
 	}
 
 	if (s.rotate) {
-		if (s.sequence || !FT_IS_SCALABLE(face)) {
-			fprintf(stderr, "Error: -R works in range mode with an outline font only\n");
+		// FreeType does not turn an embedded bitmap, and loads it in place of the outline.
+		if (s.sequence || !FT_IS_SCALABLE(face) || face->num_fixed_sizes > 0) {
+			fprintf(stderr, "Error: -R works in range mode, with an outline font "
+			        "that has no embedded bitmaps\n");
 			FT_Done_FreeType(library);
 			return 1;
 		}

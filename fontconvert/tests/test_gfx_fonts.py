@@ -34,6 +34,7 @@ font to font_test_output/.
 
 import itertools
 import re
+import struct
 import subprocess
 import tempfile
 from pathlib import Path
@@ -387,6 +388,23 @@ class TestWideOffsets:
 # Test: -R turns the glyphs 90 degrees clockwise
 # ---------------------------------------------------------------------------
 
+def _with_embedded_bitmap(font: bytes) -> bytes:
+    """`font` with an EBLC table that lists one 32 px bitmap size and no glyph."""
+    n = struct.unpack('>H', font[4:6])[0]
+    tables = [struct.unpack('>4sIII', font[12 + 16*i:28 + 16*i]) for i in range(n)]
+    data = {tag: font[off:off + length] for tag, _, off, length in tables}
+    size = struct.pack('>IIII', 56, 0, 0, 0) + bytes(24) + struct.pack('>HHBBBb', 0, 0, 32, 32, 1, 1)
+    data[b'EBLC'] = struct.pack('>II', 0x20000, 1) + size
+    data[b'EBDT'] = struct.pack('>I', 0x20000)
+    out, body = font[:4] + struct.pack('>H', len(data)) + font[6:12], b''
+    start = 12 + 16*len(data)
+    for tag in sorted(data):
+        out += struct.pack('>4sIII', tag, 0, start + len(body), len(data[tag]))
+        body += data[tag] + bytes(-len(data[tag]) % 4)
+    return out + body
+
+
+@pytest.mark.skipif(not DEJAVU.exists(), reason="DejaVuSans not installed")
 class TestTurnedGlyphs:
     """L, T and F of DejaVu are straight strokes, so the turned bitmap has to be the
     original one turned, pixel for pixel."""
@@ -413,6 +431,16 @@ class TestTurnedGlyphs:
         res = subprocess.run([str(FONTCONVERT), *self.ARGS, '-R', '-S', '41 42'],
                              capture_output=True, text=True)
         assert res.returncode != 0 and '-R' in res.stderr
+
+    def test_refuses_embedded_bitmaps(self, tmp_path):
+        """FreeType loads the bitmap in place of the outline and does not turn it."""
+        if not FONTCONVERT.exists():
+            pytest.skip(f"fontconvert binary not found at {FONTCONVERT}")
+        font = tmp_path / 'strike.ttf'
+        font.write_bytes(_with_embedded_bitmap(DEJAVU.read_bytes()))
+        res = subprocess.run([str(FONTCONVERT), f'-f{font}', '-p32', '-R', '-v_Turn_', '0x4c', '0x4c'],
+                             capture_output=True, text=True)
+        assert res.returncode != 0 and 'embedded bitmaps' in res.stderr
 
 
 # ---------------------------------------------------------------------------
