@@ -101,6 +101,13 @@ typedef struct settings {
 	                   unhinted face renders unhinted unless -Hauto is asked for
 	                   explicitly.  Default stays HINT_NATIVE so existing
 	                   generated headers stay byte-identical. */
+	int rotate;     /* -R: turn each glyph 90 degrees clockwise. Fonts of a script
+	                   that is written vertically (Mongolian) store the letters
+	                   lying on their side, for a line of text that is turned as a
+	                   whole. A single letter on a keycap must stand upright.
+	                   The turned glyph has no useful bearing or advance, so it is
+	                   emitted with 1 px on either side and centred on the cursor
+	                   line; -Y places it. Range mode and outline fonts only. */
 } FontSettings;
 
 typedef struct ch_range {

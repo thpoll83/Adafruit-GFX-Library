@@ -233,6 +233,20 @@ int main(int argc, char *argv[]) {
 		}
 	}
 
+	if (s.rotate) {
+		// FreeType does not turn an embedded bitmap, and loads it in place of the outline.
+		if (s.sequence || !FT_IS_SCALABLE(face) || face->num_fixed_sizes > 0) {
+			fprintf(stderr, "Error: -R works in range mode, with an outline font "
+			        "that has no embedded bitmaps\n");
+			FT_Done_FreeType(library);
+			return 1;
+		}
+		// (x, y) -> (y, -x). FreeType applies it to every glyph it loads, after
+		// hinting, and its autohinter accepts a turn by a right angle.
+		FT_Matrix turn = { 0, 0x10000L, -0x10000L, 0 };   // xx, xy, yx, yy
+		FT_Set_Transform(face, &turn, NULL);
+	}
+
 	if (s.dump_codepoints) {
 		dump_font_info(face, fontName);
 		FT_Done_FreeType(library);
